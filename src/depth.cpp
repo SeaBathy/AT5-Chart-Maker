@@ -332,6 +332,14 @@ struct Grid {
   double centreLat = 0, cellMetres = 1;       // ground size of one cell (level 0)
   float minDepth = 0, maxDepth = 0;           // valid data range (m, positive down)
   std::vector<float> sample;                  // up to 1M depths, sorted (for the automatic range)
+  std::vector<uint8_t> outside;               // per level-0 cell: a tilted (reprojected) grid's empty corners,
+                                              // outside the turned rectangle its data fills; empty when not tilted
+
+  bool Outside(double col, double row) const {   // level-0 pixel coordinates
+    if (outside.empty()) return false;
+    const int x = std::clamp(int(col), 0, w - 1), y = std::clamp(int(row), 0, h - 1);
+    return outside[size_t(y) * size_t(w) + size_t(x)] != 0;
+  }
 
   void PixelToMap(double col, double row, double& x, double& y) const { x = c0 + a * col + b * row; y = f0 + d * col + e * row; }
   void MapToPixel(double x, double y, double& col, double& row) const {
@@ -601,6 +609,92 @@ std::shared_ptr<Grid> Load(const std::string& path, const Options& o) {
   std::sort(g->sample.begin(), g->sample.end());
   g->levels.push_back(std::move(grid));
   BuildLevels(*g);
+  {  // the margin around the data: cells outside the convex hull of the cells with depths (a tilted or reprojected
+     // grid's empty corners). Land a survey leaves empty lies inside it, between the water's edges.
+    const int W = g->w, H = g->h;
+    const std::vector<float>& L0 = g->levels[0];
+    std::vector<std::pair<double, double>> pts;   // the corners of each row's first and last cell with a depth
+    for (int y = 0; y < H; ++y) {
+      int x0 = -1, x1 = -1;
+      for (int x = 0; x < W; ++x)
+        if (Valid(L0[size_t(y) * size_t(W) + size_t(x)])) { if (x0 < 0) x0 = x; x1 = x; }
+      if (x0 < 0) continue;
+      pts.push_back({double(x0), double(y)}); pts.push_back({double(x0), double(y + 1)});
+      pts.push_back({double(x1 + 1), double(y)}); pts.push_back({double(x1 + 1), double(y + 1)});
+    }
+    std::sort(pts.begin(), pts.end());
+    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+    std::vector<std::pair<double, double>> hull;   // Andrew's monotone chain
+    auto cross = [](const std::pair<double, double>& o, const std::pair<double, double>& a, const std::pair<double, double>& b) {
+      return (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first);
+    };
+    if (pts.size() >= 3) {
+      hull.resize(pts.size() * 2);
+      size_t k = 0;
+      for (size_t i = 0; i < pts.size(); ++i) {
+        while (k >= 2 && cross(hull[k - 2], hull[k - 1], pts[i]) <= 0) --k;
+        hull[k++] = pts[i];
+      }
+      for (size_t i = pts.size() - 1, t = k + 1; i-- > 0;) {
+        while (k >= t && cross(hull[k - 2], hull[k - 1], pts[i]) <= 0) --k;
+        hull[k++] = pts[i];
+      }
+      hull.resize(k - 1);
+    }
+    // A reprojected file's data fills a turned rectangle (its old frame). Find the smallest rectangle around the
+    // data (rotating calipers); if it is turned and the data fills it, its corners outside are the margin.
+    // Otherwise (an ordinary file, land left empty) the whole file's rectangle counts and there is no margin.
+    if (hull.size() >= 3) {
+      double hullArea = 0;
+      for (size_t i = 0; i < hull.size(); ++i) {
+        const auto& a = hull[i];
+        const auto& b = hull[(i + 1) % hull.size()];
+        hullArea += a.first * b.second - b.first * a.second;
+      }
+      hullArea = std::fabs(hullArea) / 2;
+      double best = 1e300, bu0 = 0, bu1 = 0, bv0 = 0, bv1 = 0, bux = 1, buy = 0;
+      for (size_t i = 0; i < hull.size(); ++i) {
+        const auto& a = hull[i];
+        const auto& b = hull[(i + 1) % hull.size()];
+        double ux = b.first - a.first, uy = b.second - a.second;
+        const double len = std::hypot(ux, uy);
+        if (len <= 0) continue;
+        ux /= len; uy /= len;
+        double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
+        for (const auto& q : hull) {
+          const double u = q.first * ux + q.second * uy, v = -q.first * uy + q.second * ux;
+          u0 = std::min(u0, u); u1 = std::max(u1, u); v0 = std::min(v0, v); v1 = std::max(v1, v);
+        }
+        const double area = (u1 - u0) * (v1 - v0);
+        if (area < best) { best = area; bu0 = u0; bu1 = u1; bv0 = v0; bv1 = v1; bux = ux; buy = uy; }
+      }
+      double turn = std::fmod(std::fabs(std::atan2(buy, bux)) * 180 / 3.14159265358979, 90.0);
+      turn = std::min(turn, 90 - turn);
+      const bool tilted = turn > 1.0 && best > 0 && hullArea >= 0.97 * best;
+      hull.clear();
+      if (tilted) {
+        auto corner = [&](double u, double v) { return std::make_pair(u * bux - v * buy, u * buy + v * bux); };
+        hull = {corner(bu0, bv0), corner(bu1, bv0), corner(bu1, bv1), corner(bu0, bv1)};
+      }
+    }
+    if (hull.size() >= 3) {
+      g->outside.assign(size_t(W) * size_t(H), 1);
+      for (int y = 0; y < H; ++y) {   // each row's span inside the hull, at the row's middle
+        const double yc = y + 0.5;
+        double lo = 1e300, hi = -1e300;
+        for (size_t i = 0; i < hull.size(); ++i) {
+          const auto& a = hull[i];
+          const auto& b = hull[(i + 1) % hull.size()];
+          if ((a.second <= yc) == (b.second <= yc)) continue;
+          const double x = a.first + (yc - a.second) * (b.first - a.first) / (b.second - a.second);
+          lo = std::min(lo, x); hi = std::max(hi, x);
+        }
+        if (lo > hi) continue;
+        const int x0 = std::max(0, int(std::floor(lo))), x1 = std::min(W - 1, int(std::ceil(hi)) - 1);
+        for (int x = x0; x <= x1; ++x) g->outside[size_t(y) * size_t(W) + size_t(x)] = 0;
+      }
+    }
+  }
 
   // extent and cell size
   double lo0 = 1e9, la0 = 1e9, lo1 = -1e9, la1 = -1e9;
@@ -861,7 +955,11 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
         // Inside the survey, cells without depths (land, rivers and shores the survey left out) show the picture
         // as it is: there are no depths there to show instead, and it leaves no holes. With photoInGaps off, only
         // the coastline's land and what doesn't look like water.
-        if (landHere && (s.o_.photoInGaps || coastLand || !WaterColour(lp)) && col >= 0 && r >= 0 && col <= g.w && r <= g.h) {
+        // Only inside the survey's own outline: the empty margin around the data (e.g. a tilted grid's corners)
+        // and everything beyond the file stay clear, so the picture never reaches past the depth file.
+        const bool inGrid = col >= 0 && r >= 0 && col <= g.w && r <= g.h;
+        const bool margin = inGrid && g.Outside(col, r);
+        if (landHere && inGrid && !margin && (coastLand || s.o_.photoInGaps || !WaterColour(lp))) {
           px[0] = lp[0]; px[1] = lp[1]; px[2] = lp[2]; px[3] = 255;
           got = true;
         } else {

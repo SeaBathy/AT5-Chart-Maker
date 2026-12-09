@@ -16,8 +16,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "AT5 Chart Maker - charts for Simrad, Lowrance and B&G plotters"
       VALUE "ProductName", "AT5 Chart Maker"
-      VALUE "FileVersion", "1.4.6"
-      VALUE "ProductVersion", "1.4.6"
+      VALUE "FileVersion", "1.4.7"
+      VALUE "ProductVersion", "1.4.7"
     END
   END
   BLOCK "VarFileInfo"
