@@ -19,7 +19,7 @@
 #pragma comment(lib, "user32.lib")
 
 static const wchar_t* kAppName = L"AT5 Chart Maker";
-static const wchar_t* kVersion = L"1.4.8";
+static const wchar_t* kVersion = L"1.4.9";
 
 enum {
   ID_IN = 100, ID_IN_BROWSE, ID_OUT, ID_OUT_BROWSE, ID_DESC, ID_PROJECT, ID_SCHEME, ID_DEEP, ID_LAND, ID_LAND_BROWSE,
@@ -1139,6 +1139,45 @@ static void StopRun() {
   RemoveDirectoryW(out.c_str());   // only succeeds when nothing else is in it
 }
 
+// A file dropped on the window or picked with Map file's Browse. A satellite picture goes in the "Satellite on land"
+// box when a depth survey is already open (or its depth file is beside it), instead of replacing the depth file.
+static bool IsSatelliteName(const std::wstring& path) {
+  const std::wstring s = Lower(Stem(path));
+  return (s.size() > 10 && s.compare(s.size() - 10, 10, L"_satellite") == 0) || s.rfind(L"satellite_", 0) == 0;
+}
+static bool IsLandMapName(const std::wstring& path) {
+  const std::wstring s = Lower(Stem(path));
+  return s.size() > 5 && s.compare(s.size() - 5, 5, L"_land") == 0;
+}
+static void TakeFile(const std::wstring& p) {
+  const DWORD a = GetFileAttributesW(p.c_str());
+  if (a == INVALID_FILE_ATTRIBUTES) return;
+  if (a & FILE_ATTRIBUTE_DIRECTORY) { SetWindowTextW(gOut, p.c_str()); return; }
+  if (IsLandMapName(p)) {
+    InfoBox(L"That's the land map", L"AT5 uses the land map (_land.tif) by itself when it's next to the satellite picture. "
+            L"Open the depth file as the Map file, and the satellite picture goes in Satellite on land.");
+    return;
+  }
+  const std::wstring cur = Trim(GetText(gIn));
+  const bool curIsSurvey = !cur.empty() && GetFileAttributesW(cur.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                           RunCapture(L"info " + Q(cur)).rfind("bathymetry", 0) == 0;
+  if (curIsSurvey && gSatPic && (IsSatelliteName(p) || RunCapture(L"info " + Q(p)).rfind("picture", 0) == 0)) {
+    SetWindowTextW(gSatPic, p.c_str());   // the depth file stays; this lays over its land
+    return;
+  }
+  if (IsSatelliteName(p)) {   // the satellite picture first: open its depth file, the picture fills in by itself
+    const std::wstring s = Stem(p), l = Lower(s);
+    const size_t slash = p.find_last_of(L"\\/");
+    const std::wstring dir = slash == std::wstring::npos ? L"." : p.substr(0, slash);
+    if (l.size() > 10 && l.compare(l.size() - 10, 10, L"_satellite") == 0)
+      for (const wchar_t* ext : {L".tif", L".tiff"}) {
+        const std::wstring depth = dir + L"\\" + s.substr(0, s.size() - 10) + ext;
+        if (GetFileAttributesW(depth.c_str()) != INVALID_FILE_ATTRIBUTES) { SetInput(depth); return; }
+      }
+  }
+  SetInput(p);
+}
+
 static void OnConvert() {
   if (gBusy) {
     if (gTask == 0 && AskBox(L"Stop the conversion?", L"The chart isn't finished. Its half-written files are removed.", L"Stop", L"Keep going"))
@@ -1477,11 +1516,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
       break;
     case WM_DROPFILES: {
-      wchar_t p[MAX_PATH];
-      if (!gBusy && DragQueryFileW((HDROP)w, 0, p, MAX_PATH)) {
-        DWORD a = GetFileAttributesW(p);
-        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) SetWindowTextW(gOut, p);
-        else SetInput(p);
+      if (!gBusy) {   // several at once: the depth file first, then its satellite picture
+        std::vector<std::wstring> files;
+        const UINT n = DragQueryFileW((HDROP)w, 0xFFFFFFFF, nullptr, 0);
+        for (UINT k = 0; k < n && k < 8; ++k) {
+          wchar_t p[MAX_PATH];
+          if (DragQueryFileW((HDROP)w, k, p, MAX_PATH)) files.push_back(p);
+        }
+        std::stable_sort(files.begin(), files.end(), [](const std::wstring& x, const std::wstring& y) {
+          return !IsSatelliteName(x) && IsSatelliteName(y);
+        });
+        for (auto& f : files) TakeFile(f);
       }
       DragFinish((HDROP)w);
       return 0;
@@ -1496,7 +1541,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       switch (id) {
         case ID_GUIDE: ShowGuide(); break;
         case ID_ABOUT: ShowAbout(); break;
-        case ID_IN_BROWSE: { auto p = BrowseFile(false); if (!p.empty()) SetInput(p); break; }
+        case ID_IN_BROWSE: { auto p = BrowseFile(false); if (!p.empty()) TakeFile(p); break; }
         case ID_OUT_BROWSE: { auto p = BrowseFile(true); if (!p.empty()) SetWindowTextW(gOut, p.c_str()); break; }
         case ID_SATPIC_BROWSE: { auto p = BrowseFile(false); if (!p.empty()) SetWindowTextW(gSatPic, p.c_str()); break; }
         case ID_LAND_BROWSE: {   // the chosen coastline file becomes the third entry of the list
