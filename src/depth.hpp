@@ -20,7 +20,8 @@ struct Options {
   double hillshade = 1;
   double relief = 5;
   bool showAboveWater = true;           // ground above chart datum (drying reef and banks, islands) is coloured
-  bool aboveWaterSand = false;          // ... in sand instead of the charts' drying green
+  bool aboveWaterSand = false;          // ... in sand instead of the shallowest depth colour
+  bool dryingGreen = false;             // ... in the charts' drying green instead of the shallowest depth colour
   int elevation = -1;                   // -1 auto, 1 values are heights (depth = -value), 0 values are depths
   int crs = 0;                          // force an EPSG code (0 = from the GeoTIFF)
   std::vector<double> pictureContours;  // contour depths drawn into the picture itself (empty = none)
@@ -35,6 +36,10 @@ struct Options {
                                         // coastline misses; 0 = off (the tide covers low ground)
   double landShallow = 0;               // also water shallower than this (m), e.g. clear reef tops; 0 = off
   bool photoInGaps = true;              // cells without depths show the picture as it is (else only its land)
+  // A land map (BathyPicker's <name>_land.tif, made from DEA Intertidal and ESA WorldCover): red = land that stays
+  // dry, green = ground the tide covers and uncovers, blue = water. Where it has an answer it decides instead of the
+  // coastline and the picture's colours. Empty = look for one next to the picture; "-" = don't use one.
+  std::string landMap;
 };
 
 struct Grid;   // the loaded depth grid (depths in metres, positive down)

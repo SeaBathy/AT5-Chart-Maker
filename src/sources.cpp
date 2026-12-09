@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "sources.hpp"
 #include "at5.hpp"
 
@@ -56,6 +57,41 @@ bool DecodeRgba(IWICBitmapSource* frame, std::vector<uint8_t>& out, UINT& w, UIN
   conv->GetSize(&w, &h);
   out.resize(size_t(w) * h * 4);
   return SUCCEEDED(conv->CopyPixels(nullptr, w * 4, UINT(out.size()), out.data()));
+}
+
+// Decodes a picture of any size: in bands (one copy can't pass 4 GB), and when the whole picture would need more
+// than maxBytes of memory, at a reduced size that fits (shown in the message). Returns the scale used (1 = full).
+double DecodeRgbaFit(IWICBitmapSource* frame, std::vector<uint8_t>& out, UINT& w, UINT& h, double maxBytes) {
+  UINT fw = 0, fh = 0;
+  frame->GetSize(&fw, &fh);
+  if (!fw || !fh) return 0;
+  double scale = 1;
+  ComPtr<IWICBitmapSource> src = frame;
+  if (double(fw) * fh * 4 > maxBytes) {
+    scale = std::sqrt(maxBytes / (double(fw) * fh * 4));
+    ComPtr<IWICBitmapScaler> sc;
+    const UINT sw = std::max(1u, UINT(fw * scale)), sh = std::max(1u, UINT(fh * scale));
+    if (FAILED(Factory()->CreateBitmapScaler(&sc)) || FAILED(sc->Initialize(frame, sw, sh, WICBitmapInterpolationModeFant)))
+      return 0;
+    src = sc;
+    scale = double(sw) / fw;
+  }
+  ComPtr<IWICFormatConverter> conv;
+  if (FAILED(Factory()->CreateFormatConverter(&conv))) return 0;
+  if (FAILED(conv->Initialize(src.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) return 0;
+  conv->GetSize(&w, &h);
+  try {
+    out.resize(size_t(w) * h * 4);
+  } catch (const std::bad_alloc&) {
+    return 0;
+  }
+  const UINT stride = w * 4, band = std::max(1u, UINT((1u << 30) / stride));
+  for (UINT y = 0; y < h; y += band) {
+    const UINT rows = std::min(band, h - y);
+    WICRect rc{0, INT(y), INT(w), INT(rows)};
+    if (FAILED(conv->CopyPixels(&rc, stride, stride * rows, out.data() + size_t(y) * stride))) return 0;
+  }
+  return scale;
 }
 
 bool DecodeMemory(const void* data, size_t n, std::vector<uint8_t>& out, UINT& w, UINT& h) {
@@ -315,9 +351,15 @@ class GeoImage : public Source {
     if (!geo) throw std::runtime_error("no georeferencing found (GeoTIFF tags or world file .tfw/.jgw/.pgw/.wld)");
     if (crs) crs_ = crs;
     if (!crs_) crs_ = (std::fabs(c0_) <= 360 && std::fabs(f0_) <= 90) ? 4326 : 3857;
-    UINT w, h;
-    if (!DecodeRgba(fr.Get(), px_, w, h)) throw std::runtime_error("image decode failed: " + path);
+    UINT w, h, fw = 0, fh = 0;
+    fr->GetSize(&fw, &fh);
+    // Up to 3 GB of memory for the picture (about 27,000 pixels a side); bigger ones are read at a size that fits.
+    const double scale = DecodeRgbaFit(fr.Get(), px_, w, h, 3.0e9);
+    if (scale <= 0) throw std::runtime_error("image decode failed (or too big for memory): " + path);
+    if (scale < 1)
+      printf("  picture %ux%u is too big to hold whole in memory; using it at %ux%u\n", fw, fh, w, h);
     w_ = int(w); h_ = int(h);
+    a_ *= double(fw) / w; b_ *= double(fh) / h; d_ *= double(fw) / w; e_ *= double(fh) / h;
     // inverse affine (map -> pixel corner coords)
     double det = a_ * e_ - b_ * d_;
     if (std::fabs(det) < 1e-30) throw std::runtime_error("degenerate georeference");

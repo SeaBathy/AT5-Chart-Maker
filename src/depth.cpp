@@ -767,7 +767,31 @@ class DepthSampler : public src::Sampler {
   const DepthImagery* s_;
   std::unique_ptr<src::Sampler> land_;   // the satellite picture over the land, if one was given
   std::vector<uint8_t> landTile_;
+  std::unique_ptr<src::Sampler> map_;    // the land map, if there is one
+  std::vector<uint8_t> mapTile_;
 };
+
+// The land map next to a picture: <name>_land.tif beside <name>_satellite.tif (or <picture name>_land.tif).
+static std::string LandMapBeside(const std::string& picture) {
+  auto exists = [](const std::string& p) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, nullptr, 0);
+    std::wstring w(size_t(std::max(n, 1)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, w.data(), n);
+    const DWORD a = GetFileAttributesW(w.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+  };
+  const size_t dot = picture.find_last_of('.'), slash = picture.find_last_of("\\/");
+  if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+  std::string stem = picture.substr(0, dot), low = stem;
+  for (auto& c : low) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+  const std::string tag = "_satellite";
+  if (low.size() > tag.size() && low.compare(low.size() - tag.size(), tag.size(), tag) == 0) {
+    const std::string cand = stem.substr(0, stem.size() - tag.size()) + "_land.tif";
+    if (exists(cand)) return cand;
+  }
+  const std::string cand = stem + "_land.tif";
+  return exists(cand) ? cand : "";
+}
 
 class DepthImagery : public src::Source {
  public:
@@ -818,9 +842,16 @@ class DepthImagery : public src::Source {
       const double share = (e - w) * (n - so) / std::max(1e-12, (a.lonMax - a.lonMin) * (a.latMax - a.latMin));
       printf("  land: %s, covering %.0f%% of the survey%s\n", land_->Describe().c_str(), std::min(100.0, share * 100),
              share < 0.999 ? " (the rest keeps the sand colour)" : "");
+      const std::string mapPath = o.landMap == "-" ? "" : !o.landMap.empty() ? o.landMap : LandMapBeside(o.landPicture);
+      if (!mapPath.empty()) {
+        map_ = src::Open(mapPath, src::OpenOptions{});
+        printf("  land map: %s; the picture shows on its land, its tidal ground in the shallow colour where there are no "
+               "depths, never on its water\n", map_->Describe().c_str());
+      }
       if (o.landCoast) {
         coast_ = vec::BuiltinCoast(a.lonMin, a.latMin, a.lonMax, a.latMax);
-        if (coast_) printf("  shown on the land of the coastline from %s, less what looks like water in the picture; the tide's ground keeps the depth colours\n", coast_->From().c_str());
+        if (coast_) printf("  %s on the land of the coastline from %s, less what looks like water in the picture; the tide's ground keeps the depth colours\n",
+                           map_ ? "where the land map has no answer: shown" : "shown", coast_->From().c_str());
         else printf("  no built-in coastline near this survey\n");
       }
       if (o.landAbove > 0) printf("  also on ground %g m or more above chart datum\n", o.landAbove);
@@ -833,6 +864,17 @@ class DepthImagery : public src::Source {
   double NativeMpp() const override { return native_; }
   std::string Describe() const override { return "depth GeoTIFF " + g_->path; }
   std::unique_ptr<src::Sampler> MakeSampler() override { return std::make_unique<DepthSampler>(this); }
+
+  // The colour of ground the tide uncovers: the shallowest depth colour, or sand / drying green when asked for.
+  void DryColour(uint8_t* out) const {
+    if (o_.aboveWaterSand || o_.dryingGreen) {
+      const uint32_t c = o_.aboveWaterSand ? kAboveWater : kDrying;
+      out[0] = uint8_t(c >> 16); out[1] = uint8_t(c >> 8); out[2] = uint8_t(c);
+      return;
+    }
+    const auto& c = lut_[size_t(std::lround(Spread(0) * 255))];
+    out[0] = c[0]; out[1] = c[1]; out[2] = c[2];
+  }
 
   // 0..1 depth position in the range -> 0..1 position in the palette (see the constructor)
   double Spread(double t) const {
@@ -849,11 +891,13 @@ class DepthImagery : public src::Source {
   float spread_[kSpreadSteps + 1]{};
   double lo_ = 0, hi_ = 10, native_ = 1;
   std::unique_ptr<src::Source> land_;
+  std::unique_ptr<src::Source> map_;
   std::shared_ptr<vec::CoastMask> coast_;
 };
 
 DepthSampler::DepthSampler(const DepthImagery* s) : s_(s) {
   if (s->land_) { land_ = s->land_->MakeSampler(); landTile_.resize(256 * 256 * 4); }
+  if (s->map_) { map_ = s->map_->MakeSampler(); mapTile_.resize(256 * 256 * 4); }
 }
 
 // How much of the land picture to show at depth d (m, positive down; negative = above chart datum) where the coastline
@@ -888,6 +932,7 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
   for (int i = 0; i < 256; ++i) lon[size_t(i)] = (tx * 256 + i + 0.5) * mpp / kRl / kDeg;
   for (int j = 0; j < 256; ++j) lat[size_t(j)] = (2 * std::atan(std::exp((ty * 256 + j + 0.5) * mpp / kRl)) - kPi / 2) / kDeg;
   const bool haveLand = land_ && land_->RenderTile(mpp, tx, ty, landTile_.data());
+  const bool haveMap = haveLand && map_ && map_->RenderTile(mpp, tx, ty, mapTile_.data());
   // Where the photo shows: the coastline's land, less the pixels that look like water in the photo itself (the
   // coastline is drawn coarser than the picture, so bays and beaches at its edge are often water).
   std::vector<uint8_t> landMask;
@@ -951,6 +996,14 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
       const bool landHere = lp && lp[3] > 0;
       // the land shows the picture whatever the depths say there (coarse depths often run over islands)
       const bool coastLand = landHere && !landMask.empty() && landMask[size_t(j) * 256 + size_t(i)];
+      // The land map's answer here, as shares of land / tidal ground / water (smooth across its 10 m cells);
+      // mapLand < 0 where it has none.
+      double mapLand = -1, mapDry = 0, mapWater = 0;
+      if (haveMap) {
+        const uint8_t* m = mapTile_.data() + (size_t(j) * 256 + size_t(i)) * 4;
+        const int sum = m[0] + m[1] + m[2];
+        if (m[3] > 0 && sum >= 96) { mapLand = m[0] / double(sum); mapDry = m[1] / double(sum); mapWater = m[2] / double(sum); }
+      }
       if (!Valid(g.Sample(L, cx, cy))) {   // mostly missing here
         // Inside the survey, cells without depths (land, rivers and shores the survey left out) show the picture
         // as it is: there are no depths there to show instead, and it leaves no holes. With photoInGaps off, only
@@ -959,6 +1012,19 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
         // and everything beyond the file stay clear, so the picture never reaches past the depth file.
         const bool inGrid = col >= 0 && r >= 0 && col <= g.w && r <= g.h;
         const bool margin = inGrid && g.Outside(col, r);
+        if (mapLand >= 0) {   // the land map decides: its land shows the picture, its tidal ground the shallow colour
+          if (inGrid && !margin && mapWater < 0.5 && s.o_.showAboveWater) {
+            const double t = landHere ? std::clamp((mapLand / std::max(1e-9, mapLand + mapDry) - 0.25) / 0.5, 0.0, 1.0) : 0;
+            uint8_t dry[3];
+            s.DryColour(dry);
+            for (int c = 0; c < 3; ++c) px[c] = uint8_t(std::lround(t * (landHere ? lp[c] : 0) + (1 - t) * dry[c]));
+            px[3] = 255;
+            got = true;
+          } else {
+            px[3] = 0;
+          }
+          continue;
+        }
         if (landHere && inGrid && !margin && (coastLand || s.o_.photoInGaps || !WaterColour(lp))) {
           px[0] = lp[0]; px[1] = lp[1]; px[2] = lp[2]; px[3] = 255;
           got = true;
@@ -968,15 +1034,17 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
         continue;
       }
       const float d = g.SampleCubic(L, cx, cy);
-      const double landShare = coastLand ? 1 : landHere ? LandShare(d, s.o_.landAbove, s.o_.landShallow) : 0;
+      const double landShare = !landHere ? 0
+                               : mapLand >= 0 ? std::max(std::clamp((mapLand - 0.25) / 0.5, 0.0, 1.0),
+                                                         LandShare(d, s.o_.landAbove, s.o_.landShallow))
+                               : coastLand ? 1 : LandShare(d, s.o_.landAbove, s.o_.landShallow);
       if (landShare >= 1) { px[0] = lp[0]; px[1] = lp[1]; px[2] = lp[2]; px[3] = 255; got = true; continue; }
       // "leave out other depths": water outside the chosen colour depths stays see-through
       if (s.o_.clipToRange && s.o_.rangeMax > s.o_.rangeMin && d >= 0 && (d < s.o_.rangeMin || d > s.o_.rangeMax)) { px[3] = 0; continue; }
       uint8_t base[3];
       if (d < 0 && s.lo_ >= 0) {
         if (!s.o_.showAboveWater) { px[3] = 0; continue; }
-        const uint32_t c = s.o_.aboveWaterSand ? kAboveWater : kDrying;
-        base[0] = uint8_t(c >> 16); base[1] = uint8_t(c >> 8); base[2] = uint8_t(c);
+        s.DryColour(base);
       } else {
         const double t = s.Spread((double(d) - s.lo_) / (s.hi_ - s.lo_));
         const auto& c = s.lut_[size_t(std::lround(t * 255))];
