@@ -19,11 +19,22 @@ struct Options {
   // and darker. relief is the slope exaggeration (5 per 1x); hillshade blends the shading in (1 = fully).
   double hillshade = 1;
   double relief = 5;
-  bool showAboveWater = true;           // ground above chart datum (islands, drying reef) in a sand colour
+  bool showAboveWater = true;           // ground above chart datum (drying reef and banks, islands) is coloured
+  bool aboveWaterSand = false;          // ... in sand instead of the charts' drying green
   int elevation = -1;                   // -1 auto, 1 values are heights (depth = -value), 0 values are depths
   int crs = 0;                          // force an EPSG code (0 = from the GeoTIFF)
   std::vector<double> pictureContours;  // contour depths drawn into the picture itself (empty = none)
   bool clipToRange = false;             // water outside rangeMin..rangeMax (when set) is left out of the picture
+  // A satellite picture (GeoTIFF, JPG/PNG with a world file, or picture MBTiles) laid over the land that stays dry:
+  // where the built-in coastline (about the high-water line) has land. Everything the tide covers, drying reef and
+  // banks included, keeps the depth colours. Only where the survey is: a bigger picture is cut to the survey, a
+  // smaller one is used where it reaches.
+  std::string landPicture;
+  bool landCoast = true;                // the coastline's land shows the picture
+  double landAbove = 0;                 // also ground at least this high above chart datum (m), e.g. sand cays the
+                                        // coastline misses; 0 = off (the tide covers low ground)
+  double landShallow = 0;               // also water shallower than this (m), e.g. clear reef tops; 0 = off
+  bool photoInGaps = true;              // cells without depths show the picture as it is (else only its land)
 };
 
 struct Grid;   // the loaded depth grid (depths in metres, positive down)

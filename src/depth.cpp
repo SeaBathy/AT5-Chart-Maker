@@ -1,4 +1,5 @@
 #include "depth.hpp"
+#include "vector.hpp"
 #include "at5.hpp"
 #include "inflate.hpp"
 
@@ -646,15 +647,32 @@ const std::vector<Palette>& Palettes() {
   return p;
 }
 constexpr uint32_t kAboveWater = 0xd9c58f;   // sand
+constexpr uint32_t kDrying = 0x96c878;       // the contour chart's drying green (vector.cpp)
+
+// Is this satellite pixel water? Water is bluer than it is red (deep blue, turquoise shallows, green-blue bays), and
+// either dark or no greener than it is blue; land is as red as it is blue or redder (red earth, sand, rock, surf,
+// towns), or clearly greener than blue (scrub, forest, grass, mangroves). Only asked near the coastline (see
+// kCoastBandM), where the coastline may have drawn water as land, so dark forest or shadow inland never counts.
+static bool WaterColour(const uint8_t* p) {
+  const int r = p[0], g = p[1], b = p[2];
+  if (b <= r + 12 || g <= r + 4) return false;
+  const int luma = (r * 3 + g * 6 + b) / 10;
+  return b >= g - 10 || (luma < 70 && b >= g - 20);
+}
+// How far in from the coastline's edge the photo is checked for water: the 1:100,000 coastline is drawn to
+// about this accuracy. Further in, the coastline's land always shows the photo.
+constexpr double kCoastBandM = 80;
 
 class DepthImagery;
 
 class DepthSampler : public src::Sampler {
  public:
-  explicit DepthSampler(const DepthImagery* s) : s_(s) {}
+  explicit DepthSampler(const DepthImagery* s);
   bool RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba) override;
  private:
   const DepthImagery* s_;
+  std::unique_ptr<src::Sampler> land_;   // the satellite picture over the land, if one was given
+  std::vector<uint8_t> landTile_;
 };
 
 class DepthImagery : public src::Source {
@@ -697,6 +715,25 @@ class DepthImagery : public src::Source {
     else printf("  colours: %s, %g .. %g m (deeper shows in the deepest colour), shading %gx\n", pal->name, lo_, hi_, o.relief / 5 * o.hillshade);
     // native resolution in Lowrance-Mercator metres
     native_ = g_->cellMetres / std::cos(g_->centreLat * kDeg) * kRl / kA;
+    if (!o.landPicture.empty()) {
+      land_ = src::Open(o.landPicture, src::OpenOptions{});
+      const src::LonLatBox a = g_->box, b = land_->Bounds();
+      const double w = std::max(a.lonMin, b.lonMin), e = std::min(a.lonMax, b.lonMax);
+      const double so = std::max(a.latMin, b.latMin), n = std::min(a.latMax, b.latMax);
+      if (w >= e || so >= n) throw std::runtime_error("the land picture doesn't overlap the survey: " + o.landPicture);
+      const double share = (e - w) * (n - so) / std::max(1e-12, (a.lonMax - a.lonMin) * (a.latMax - a.latMin));
+      printf("  land: %s, covering %.0f%% of the survey%s\n", land_->Describe().c_str(), std::min(100.0, share * 100),
+             share < 0.999 ? " (the rest keeps the sand colour)" : "");
+      if (o.landCoast) {
+        coast_ = vec::BuiltinCoast(a.lonMin, a.latMin, a.lonMax, a.latMax);
+        if (coast_) printf("  shown on the land of the coastline from %s, less what looks like water in the picture; the tide's ground keeps the depth colours\n", coast_->From().c_str());
+        else printf("  no built-in coastline near this survey\n");
+      }
+      if (o.landAbove > 0) printf("  also on ground %g m or more above chart datum\n", o.landAbove);
+      if (o.landShallow > 0) printf("  also over water shallower than %g m\n", o.landShallow);
+      if (!coast_ && o.landAbove <= 0 && o.landShallow <= 0)
+        printf("  note: with no coastline, the picture shows nowhere; add --land-above (e.g. 3) for ground the tide doesn't reach\n");
+    }
   }
   src::LonLatBox Bounds() const override { return g_->box; }
   double NativeMpp() const override { return native_; }
@@ -717,7 +754,23 @@ class DepthImagery : public src::Source {
   uint8_t lut_[256][3]{};
   float spread_[kSpreadSteps + 1]{};
   double lo_ = 0, hi_ = 10, native_ = 1;
+  std::unique_ptr<src::Source> land_;
+  std::shared_ptr<vec::CoastMask> coast_;
 };
+
+DepthSampler::DepthSampler(const DepthImagery* s) : s_(s) {
+  if (s->land_) { land_ = s->land_->MakeSampler(); landTile_.resize(256 * 256 * 4); }
+}
+
+// How much of the land picture to show at depth d (m, positive down; negative = above chart datum) where the coastline
+// has no land: none, unless the ground is landAbove or more above chart datum, or (landShallow) the water is
+// shallower than asked, fading out over half a metre there so it has no hard edge.
+static double LandShare(double d, double landAbove, double landShallow) {
+  if (landAbove > 0 && d <= -landAbove) return 1;
+  if (landShallow <= 0) return 0;
+  constexpr double kFade = 0.5;
+  return std::clamp((landShallow + kFade - d) / kFade, 0.0, 1.0);
+}
 
 bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba) {
   const DepthImagery& s = *s_;
@@ -740,6 +793,57 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
   std::vector<double> lon(256), lat(256);
   for (int i = 0; i < 256; ++i) lon[size_t(i)] = (tx * 256 + i + 0.5) * mpp / kRl / kDeg;
   for (int j = 0; j < 256; ++j) lat[size_t(j)] = (2 * std::atan(std::exp((ty * 256 + j + 0.5) * mpp / kRl)) - kPi / 2) / kDeg;
+  const bool haveLand = land_ && land_->RenderTile(mpp, tx, ty, landTile_.data());
+  // Where the photo shows: the coastline's land, less the pixels that look like water in the photo itself (the
+  // coastline is drawn coarser than the picture, so bays and beaches at its edge are often water).
+  std::vector<uint8_t> landMask;
+  if (haveLand && s.coast_) {
+    // the coastline's land over the tile and a margin of B pixels (the check band), B from the ground pixel size
+    const double groundPx = mpp * std::cos(lat[128] * kDeg) * kA / kRl;
+    const int B = std::clamp(int(std::ceil(kCoastBandM / groundPx)), 1, 24), W = 256 + 2 * B;
+    std::vector<uint8_t> coast(size_t(W) * W), inner(size_t(W) * W);
+    for (int j = 0; j < W; ++j)
+      for (int i = 0; i < W; ++i)
+        coast[size_t(j) * W + size_t(i)] = s.coast_->OnLand((tx * 256 + i - B + 0.5) * mpp, (ty * 256 + j - B + 0.5) * mpp);
+    // deep inside the coastline's land: all land within B pixels (a square erosion, rows then columns)
+    std::vector<uint8_t> rowMin(size_t(W) * W);
+    for (int j = 0; j < W; ++j) {
+      int run = 0;   // land pixels in a row up to here; a pixel is inner if its whole window is land
+      std::vector<int> pre(size_t(W) + 1, 0);
+      for (int i = 0; i < W; ++i) pre[size_t(i) + 1] = pre[size_t(i)] + coast[size_t(j) * W + size_t(i)];
+      for (int i = 0; i < W; ++i) {
+        const int a = std::max(0, i - B), b = std::min(W - 1, i + B);
+        run = pre[size_t(b) + 1] - pre[size_t(a)];
+        rowMin[size_t(j) * W + size_t(i)] = run == b - a + 1;
+      }
+    }
+    for (int i = 0; i < W; ++i) {
+      std::vector<int> pre(size_t(W) + 1, 0);
+      for (int j = 0; j < W; ++j) pre[size_t(j) + 1] = pre[size_t(j)] + rowMin[size_t(j) * W + size_t(i)];
+      for (int j = 0; j < W; ++j) {
+        const int a = std::max(0, j - B), b = std::min(W - 1, j + B);
+        inner[size_t(j) * W + size_t(i)] = pre[size_t(b) + 1] - pre[size_t(a)] == b - a + 1;
+      }
+    }
+    // in the band: land unless the photo looks like water, tidied by a 3x3 majority
+    std::vector<uint8_t> raw(256 * 256, 0);
+    for (int j = 0; j < 256; ++j)
+      for (int i = 0; i < 256; ++i) {
+        const size_t k = size_t(j + B) * W + size_t(i + B);
+        const uint8_t* lp = landTile_.data() + (size_t(j) * 256 + size_t(i)) * 4;
+        raw[size_t(j) * 256 + size_t(i)] = coast[k] && lp[3] > 0 && (inner[k] || !WaterColour(lp));
+      }
+    landMask.assign(256 * 256, 0);
+    for (int j = 0; j < 256; ++j)
+      for (int i = 0; i < 256; ++i) {
+        const size_t k = size_t(j + B) * W + size_t(i + B);
+        if (inner[k]) { landMask[size_t(j) * 256 + size_t(i)] = raw[size_t(j) * 256 + size_t(i)]; continue; }
+        int n = 0, all = 0;
+        for (int v = std::max(0, j - 1); v <= std::min(255, j + 1); ++v)
+          for (int u = std::max(0, i - 1); u <= std::min(255, i + 1); ++u) { n += raw[size_t(v) * 256 + size_t(u)]; ++all; }
+        landMask[size_t(j) * 256 + size_t(i)] = 2 * n > all;
+      }
+  }
   bool got = false;
   for (int j = 0; j < 256; ++j) {
     uint8_t* row = rgba + size_t(j) * 256 * 4;
@@ -749,14 +853,32 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
       g.proj.FromLonLat(lon[size_t(i)], lat[size_t(j)], x, y);
       g.MapToPixel(x, y, col, r);
       const double cx = col * f - 0.5, cy = r * f - 0.5;
-      if (!Valid(g.Sample(L, cx, cy))) { px[3] = 0; continue; }   // mostly missing here
+      const uint8_t* lp = haveLand ? landTile_.data() + (size_t(j) * 256 + size_t(i)) * 4 : nullptr;
+      const bool landHere = lp && lp[3] > 0;
+      // the land shows the picture whatever the depths say there (coarse depths often run over islands)
+      const bool coastLand = landHere && !landMask.empty() && landMask[size_t(j) * 256 + size_t(i)];
+      if (!Valid(g.Sample(L, cx, cy))) {   // mostly missing here
+        // Inside the survey, cells without depths (land, rivers and shores the survey left out) show the picture
+        // as it is: there are no depths there to show instead, and it leaves no holes. With photoInGaps off, only
+        // the coastline's land and what doesn't look like water.
+        if (landHere && (s.o_.photoInGaps || coastLand || !WaterColour(lp)) && col >= 0 && r >= 0 && col <= g.w && r <= g.h) {
+          px[0] = lp[0]; px[1] = lp[1]; px[2] = lp[2]; px[3] = 255;
+          got = true;
+        } else {
+          px[3] = 0;
+        }
+        continue;
+      }
       const float d = g.SampleCubic(L, cx, cy);
+      const double landShare = coastLand ? 1 : landHere ? LandShare(d, s.o_.landAbove, s.o_.landShallow) : 0;
+      if (landShare >= 1) { px[0] = lp[0]; px[1] = lp[1]; px[2] = lp[2]; px[3] = 255; got = true; continue; }
       // "leave out other depths": water outside the chosen colour depths stays see-through
       if (s.o_.clipToRange && s.o_.rangeMax > s.o_.rangeMin && d >= 0 && (d < s.o_.rangeMin || d > s.o_.rangeMax)) { px[3] = 0; continue; }
       uint8_t base[3];
       if (d < 0 && s.lo_ >= 0) {
         if (!s.o_.showAboveWater) { px[3] = 0; continue; }
-        base[0] = uint8_t(kAboveWater >> 16); base[1] = uint8_t(kAboveWater >> 8); base[2] = uint8_t(kAboveWater);
+        const uint32_t c = s.o_.aboveWaterSand ? kAboveWater : kDrying;
+        base[0] = uint8_t(c >> 16); base[1] = uint8_t(c >> 8); base[2] = uint8_t(c);
       } else {
         const double t = s.Spread((double(d) - s.lo_) / (s.hi_ - s.lo_));
         const auto& c = s.lut_[size_t(std::lround(t * 255))];
@@ -810,7 +932,11 @@ bool DepthSampler::RenderTile(double mpp, int64_t tx, int64_t ty, uint8_t* rgba)
           if (perPixel > 1e-6 && gap > 4 * perPixel && best < 0.6 * perPixel) shade *= 0.45;
         }
       }
-      for (int c = 0; c < 3; ++c) px[c] = uint8_t(std::clamp(std::lround(base[c] * shade), 0L, 255L));
+      for (int c = 0; c < 3; ++c) {
+        double v = base[c] * shade;
+        if (landShare > 0) v = v * (1 - landShare) + lp[c] * landShare;
+        px[c] = uint8_t(std::clamp(std::lround(v), 0L, 255L));
+      }
       px[3] = 255;
       got = true;
     }

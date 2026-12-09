@@ -19,13 +19,13 @@
 #pragma comment(lib, "user32.lib")
 
 static const wchar_t* kAppName = L"AT5 Chart Maker";
-static const wchar_t* kVersion = L"1.4.5";
+static const wchar_t* kVersion = L"1.4.6";
 
 enum {
   ID_IN = 100, ID_IN_BROWSE, ID_OUT, ID_OUT_BROWSE, ID_DESC, ID_PROJECT, ID_SCHEME, ID_DEEP, ID_LAND, ID_LAND_BROWSE,
   ID_DRYING, ID_SAFETY, ID_HILITE, ID_FINEST, ID_MORE, ID_MAJOR, ID_FINE, ID_SYNTH, ID_BANDS, ID_OVERVIEW, ID_NAME,
   ID_PVLINES, ID_CONVERT, ID_PREVIEW, ID_VERIFY, ID_OPEN, ID_LOG, ID_GUIDE, ID_ABOUT,
-  ID_PALETTE, ID_RANGE, ID_SHADE, ID_CONTOURS, ID_INTERVAL, ID_LINERANGE, ID_ONLYRANGES,
+  ID_PALETTE, ID_RANGE, ID_SHADE, ID_CONTOURS, ID_INTERVAL, ID_LINERANGE, ID_ONLYRANGES, ID_SATPIC, ID_SATPIC_BROWSE,
   ID_HELP0 = 300,   // "?" buttons: ID_HELP0 + help topic
   TIMER_KIND = 1, TIMER_TICK = 2,
   WM_APP_LOG = WM_APP + 1, WM_APP_DONE, WM_APP_KIND
@@ -34,7 +34,7 @@ enum {
 // ---------------------------------------------------------------- help texts (title, short hint, full text)
 enum Topic { H_MAP, H_OUT, H_NAME, H_PROJECT, H_STYLE, H_DEEP, H_LAND, H_DRYING, H_SAFETY, H_HILITE, H_FINEST,
              H_MAJOR, H_FINE, H_SYNTH, H_BANDS, H_OVERVIEW, H_VNAME, H_PVLINES,
-             H_PALETTE, H_RANGE, H_SHADE, H_CONTOURS, H_LINERANGE, H_COUNT };
+             H_PALETTE, H_RANGE, H_SHADE, H_CONTOURS, H_LINERANGE, H_SATPIC, H_COUNT };
 struct Help { const wchar_t* title; const wchar_t* hint; const wchar_t* text; };
 static const Help kHelp[H_COUNT] = {
   {L"Map file", L"The map to turn into a chart: a depth chart or a picture.",
@@ -161,6 +161,18 @@ static const Help kHelp[H_COUNT] = {
    L"contour chart colours only the water within Line depths; the rest is left see-through, so the plotter's own "
    L"chart shows there. For example Colour depths 0-50 and Line depths 0-150. Unticked, deeper water shows in the "
    L"deepest colour."},
+  {L"Satellite on land", L"A satellite picture laid over the land of the shaded picture.",
+   L"Pick a satellite picture of the same area: BathyPicker's _satellite.tif (tick \"Also save a satellite picture\" "
+   L"there), or any GeoTIFF, picture MBTiles, or JPG/PNG with a world file. It's filled in by itself when a "
+   L"_satellite.tif sits next to the depth file.\n\n"
+   L"The shaded picture then shows the photo only on land that stays dry: the mainland and islands of the built-in "
+   L"coastline (Geoscience Australia around Australia), which follows about the high-water line, less any pixels that "
+   L"look like water in the photo itself. Everything the tide covers, drying reef, banks and sand flats included, keeps the depth colours, so the photo doesn't spread over "
+   L"the shallows.\n\n"
+   L"It's cut to the depth survey: a bigger picture is trimmed to it, and a smaller one is used as far as it reaches "
+   L"(the rest of the land keeps the sand colour).\n\n"
+   L"Only use pictures whose terms allow it. EOX's Sentinel-2 cloudless pictures are free for non-commercial use "
+   L"with their credit. Leave the box empty for no photo."},
 };
 
 // ---------------------------------------------------------------- state
@@ -171,6 +183,7 @@ static HWND gMajor, gFine, gSynth, gBands, gOverview, gName, gPvLines;
 static HWND gPalette, gRange, gShade, gContours, gInterval, gBathyNote, lPalette, lRange, lRangeM, lShade, lIntervalM;
 static HWND gLineRange, lLineRange, lLineRangeM;   // survey: contour lines only between two depths
 static HWND gOnlyRanges;                           // survey: leave out water outside Colour / Line depths
+static HWND gSatPic, gSatPicBrowse, lSatPic;       // survey: satellite picture over the land
 static HWND lMake, lEvery;   // survey: what to make (gContours: picture + chart / picture only / chart only)
 static int SurveyMake() { return std::clamp(int(SendMessageW(gContours, CB_GETCURSEL, 0, 0)), 0, 2); }
 static bool SurveyLines() { return SurveyMake() != 1; }
@@ -521,7 +534,8 @@ static int Layout(int W, int H) {
   const std::initializer_list<HWND> bathyCtl = {lPalette, gPalette, gHelpBtn[H_PALETTE], lRange, gRange, lRangeM, gHelpBtn[H_RANGE],
                                                 lShade, gShade, gHelpBtn[H_SHADE], lMake, gContours, lEvery, gInterval, lIntervalM,
                                                 lLineRange, gLineRange, lLineRangeM, gHelpBtn[H_LINERANGE], gOnlyRanges,
-                                                gHelpBtn[H_CONTOURS], gBathyNote};
+                                                gHelpBtn[H_CONTOURS], gBathyNote, lSatPic, gSatPic, gSatPicBrowse,
+                                                gHelpBtn[H_SATPIC]};
   if (bathy) {
     const int CW = S(230), RX = x0 + LW + CW + G + HB + S(28), RL = S(96);   // the right-hand column
     SetFirstItem(gFinest, L"Auto");   // the short name fits the narrower box here
@@ -602,6 +616,13 @@ static int Layout(int W, int H) {
     Put(gLand, x0 + LW, y, right - HB - G - BW - G - (x0 + LW), S(300));
     EnableWindow(gLand, SurveyLines());
     EnableWindow(gLandBrowse, SurveyLines());
+    y += ROW;
+    label(lSatPic, x0, y, LW);
+    help(H_SATPIC, right - HB, y);
+    Put(gSatPicBrowse, right - HB - G - BW, y - S(1), BW, RH + S(2));
+    Put(gSatPic, x0 + LW, y, right - HB - G - BW - G - (x0 + LW), RH);
+    EnableWindow(gSatPic, SurveyPicture());
+    EnableWindow(gSatPicBrowse, SurveyPicture());
     y += ROW;
     {
       static const wchar_t* notes[] = {
@@ -919,6 +940,18 @@ static void SetInput(const std::wstring& path) {
   std::wstring dir = slash == std::wstring::npos ? L"." : path.substr(0, slash);
   SetWindowTextW(gOut, (dir + L"\\" + Stem(path) + L"_AT5").c_str());
 }
+// BathyPicker saves the satellite picture next to the depths as <name>_satellite.tif
+static void SatelliteBeside(const std::wstring& path) {
+  if (!gSatPic) return;
+  std::wstring guess;
+  const size_t dot = path.find_last_of(L'.'), slash = path.find_last_of(L"\\/");
+  if (dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) &&
+      Lower(path).find(L"_satellite.") == std::wstring::npos) {
+    const std::wstring cand = path.substr(0, dot) + L"_satellite.tif";
+    if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) guess = cand;
+  }
+  SetWindowTextW(gSatPic, guess.c_str());
+}
 static std::wstring BrowseFile(bool folder) {
   std::wstring result;
   IFileOpenDialog* d = nullptr;
@@ -1168,6 +1201,14 @@ static void OnConvert() {
     }
     if (!SurveyPicture()) args += L" --contours-only";
     if (SendMessageW(gOnlyRanges, BM_GETCHECK, 0, 0) == BST_CHECKED) args += L" --only-ranges";
+    const std::wstring satPic = Trim(GetText(gSatPic));
+    if (SurveyPicture() && !satPic.empty()) {
+      if (GetFileAttributesW(satPic.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        InfoBox(L"Satellite picture not found", L"There's no file at\n" + satPic + L"\n\nPick it again with Browse, or empty the box.");
+        return;
+      }
+      args += L" --land-picture " + Q(satPic);
+    }
     if (SurveyLines()) {
       std::wstring every;
       for (wchar_t c : Trim(GetText(gInterval))) if (c != L' ' && c != L'm') every += c;
@@ -1336,6 +1377,9 @@ static void CreateControls() {
   lRange = Label(L"Colour depths"); gRange = EditBox(ID_RANGE, L"auto"); lRangeM = Label(L"m");
   lLineRange = Label(L"Line depths"); gLineRange = EditBox(ID_LINERANGE, L"all"); lLineRangeM = Label(L"m");
   gOnlyRanges = Check(L"Leave out water outside these depths", ID_ONLYRANGES, false);
+  lSatPic = Label(L"Satellite on land"); gSatPic = EditBox(ID_SATPIC, L"");
+  gSatPicBrowse = Btn(L"Browse\x2026", ID_SATPIC_BROWSE);
+  HelpBtn(H_SATPIC);
   HelpBtn(H_LINERANGE);
   HelpBtn(H_RANGE);
   lShade = Label(L"Hillshade");
@@ -1454,6 +1498,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_ABOUT: ShowAbout(); break;
         case ID_IN_BROWSE: { auto p = BrowseFile(false); if (!p.empty()) SetInput(p); break; }
         case ID_OUT_BROWSE: { auto p = BrowseFile(true); if (!p.empty()) SetWindowTextW(gOut, p.c_str()); break; }
+        case ID_SATPIC_BROWSE: { auto p = BrowseFile(false); if (!p.empty()) SetWindowTextW(gSatPic, p.c_str()); break; }
         case ID_LAND_BROWSE: {   // the chosen coastline file becomes the third entry of the list
           auto p = BrowseFile(false);
           if (p.empty()) break;
@@ -1463,7 +1508,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
           break;
         }
         case ID_IN:
-          if (HIWORD(w) == EN_CHANGE) { AutoName(Trim(GetText(gIn))); SetTimer(h, TIMER_KIND, 400, nullptr); }
+          if (HIWORD(w) == EN_CHANGE) { AutoName(Trim(GetText(gIn))); SatelliteBeside(Trim(GetText(gIn))); SetTimer(h, TIMER_KIND, 400, nullptr); }
           break;
         case ID_CONVERT: OnConvert(); break;
         case ID_PREVIEW: if (!gBusy) OnPreview(); break;

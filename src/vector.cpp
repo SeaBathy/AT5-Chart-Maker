@@ -2622,6 +2622,44 @@ int Convert(const std::string& input, const std::string& outDir, const Options& 
   return 0;
 }
 
+namespace {
+class CoastMaskImpl : public CoastMask {
+ public:
+  LandSource land;
+  std::string from;
+  bool OnLand(double x, double y) const override { return land.Contains(x, y); }
+  std::string From() const override { return from; }
+};
+}  // namespace
+
+std::shared_ptr<CoastMask> BuiltinCoast(double lonMin, double latMin, double lonMax, double latMax) {
+  const std::string world = BuiltinLand("world_coast.land"), aus = BuiltinLand("australia_coast.land");
+  if (world.empty() && aus.empty()) return nullptr;
+  auto X = [](double lon) { return lon * kPi / 180 * kRl; };
+  auto Y = [](double lat) { return kRl * std::log(std::tan(kPi / 4 + lat * kPi / 360)); };
+  const double pad = 0.01;
+  const double box[4] = {X(lonMin - pad), Y(latMin - pad), X(lonMax + pad), Y(latMax + pad)};
+  auto m = std::make_shared<CoastMaskImpl>();
+  size_t n = 0;
+  double ab[4] = {0, 0, 0, 0}, skip[4];
+  const double* sk = nullptr;
+  if (!aus.empty()) {   // as in Convert: the detailed Australian coast, and world land only outside it
+    const size_t na = m->land.Add(aus, box, nullptr, ab);
+    skip[0] = ab[0] - 0.02; skip[1] = ab[1] - 0.02; skip[2] = ab[2] + 0.02; skip[3] = ab[3];
+    sk = skip;
+    n += na;
+    if (na) m->from = "Geoscience Australia";
+  }
+  if (!world.empty()) {
+    const size_t nw = m->land.Add(world, box, sk);
+    n += nw;
+    if (nw) m->from += m->from.empty() ? "GSHHG (world)" : " + GSHHG (world)";
+  }
+  if (!n) return nullptr;
+  m->land.Finish();
+  return m;
+}
+
 }  // namespace vec
 
 namespace vec {

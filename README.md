@@ -6,7 +6,7 @@
 Works anywhere in the world. Free and offline.</p>
 
 <p align="center">
-  <img alt="Version 1.4.5" src="https://img.shields.io/badge/version-1.4.5-0f766e">
+  <img alt="Version 1.4.6" src="https://img.shields.io/badge/version-1.4.6-0f766e">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white">
   <img alt="For Simrad, Lowrance and B&G MFDs" src="https://img.shields.io/badge/for-Simrad%20%C2%B7%20Lowrance%20%C2%B7%20B%26G%20MFDs-1f6feb">
   <img alt="GPL-3.0-only licence" src="https://img.shields.io/badge/licence-GPL--3.0--only-blue">
@@ -19,6 +19,7 @@ Works anywhere in the world. Free and offline.</p>
 - **Depth charts from contour lines.** 1 m, 5 m or any spacing, with or without depth areas. They come in a soft chart style: pale yellow land, a green drying strip, blue getting lighter with each contour, and white deep water. The colour edges sit exactly on the contour lines.
 - **Satellite photos and coloured bathymetry.** These become the plotter's imagery / shaded-relief layer.
 - **Bathymetry surveys on your sounder.** Open a depth GeoTIFF (for example from BathyPicker) and get a coloured, hillshaded depth picture, with contour lines on top if you like. You choose the colours, the depth range and the shading: see [Bathymetry charts on your sounder](#bathymetry-charts-on-your-sounder).
+- **Satellite photo on the land.** Give a depth survey a satellite picture of the same area (BathyPicker saves one next to the depths) and the islands and shore show as the photo, with the depth colours on the water, in one picture layer.
 - **Built-in world coastline.** Land is drawn and the water is coloured right up to the shore, with extra detail around Australia. It switches off by itself for lakes and dams.
 - **Fast.** All of Australia's 5 m contours convert in about 15 minutes; a bay takes seconds.
 - **Same `.at5` format as Insight Map Creator,** so plotters that read Insight Map Creator charts should read them (tried on one Simrad unit so far). You copy the files to an SD card.
@@ -37,7 +38,7 @@ Works anywhere in the world. Free and offline.</p>
 
 ## Download
 
-1. Go to the **[Releases](../../releases)** page and download `AT5-Chart-Maker-1.4.5.zip`.
+1. Go to the **[Releases](../../releases)** page and download `AT5-Chart-Maker-1.4.6.zip`.
 2. Unzip it anywhere and open the folder.
 3. Double-click **`AT5 Chart Maker.exe`**.
 
@@ -77,6 +78,10 @@ anywhere in Australian waters) or downloaded from a survey portal. It is recogni
 |---|---|
 | **A coloured, shaded depth picture.** Pick the colours (Spectrum, Lagoon, Thermal, Chart blues or Grey), the depths the colours are spread over (**Colour depths**), and how strong the **hillshade** is (Off to 50x, on the same scale as the SeaBathy apps). A small range such as 0–30 m shows the reefs in fine detail; 0–2000 m shows the whole drop-off. The plotter shows it as its imagery / shaded-relief layer. | <img src="docs/images/11-depth-survey-picture.png" width="360" alt="A reef survey coloured by depth with hillshade"> |
 | **Contour lines** every metre in the shallows (the default), at another spacing you pick, or at depths you list. Zoomed out, the plotter shows the lines every 5 m; the ones in between appear as you zoom in. The water between the lines gets a colour step at every line (Soft chart style), or the paper-chart bands. They're drawn into the picture, so they show with the photo overlay on, and also come as a depth chart with labels and coloured water for when it's off. | <img src="docs/images/12-depth-survey-contours.png" width="360" alt="Contour lines made from the same survey"> |
+
+**Satellite photo on the land.** Put a satellite picture in **Satellite on land** (it fills in by itself when BathyPicker's `_satellite.tif` sits next to the depth file) and the land that stays dry shows as the photo: the mainland and islands of the built-in coastline, which follows about the high-water line, less any pixels that look like water in the photo itself (bays and wet beaches at the coastline's edge). Everything the tide covers (drying reef, banks, sand flats) keeps the depth colours, so the photo never spreads over the shallows. Where the survey has no depths (rivers, shores and islands it left out), the photo shows as it is, so there are no holes (`--land-gaps-clear` shows only its land there). The picture is cut to the survey: a bigger one is trimmed, a smaller one is used as far as it reaches. On the command line: `--land-picture <file>`; `--land-above 4` also puts the photo on ground 4 m or more above chart datum (sand cays the coastline misses; pick more than the tide range), and `--land-shallow 2` over water shallower than 2 m (clear-water reef tops). Both are off unless you ask. Use pictures whose terms allow it: EOX's Sentinel-2 cloudless is free for non-commercial use with its credit.
+
+Ground the depth file puts above its zero level (drying reef, banks, sand flats) is drawn in the charts' drying green, so it doesn't look like land; `--above-water-sand` gives the old sand colour, and `--hide-above-water` leaves it clear.
 
 **Show what you want.** **Make** gives you both layers, the shaded picture only, or the contour chart only. **Colour depths** and **Line depths** are separate, so you can have contours from 0 to 150 m over a picture coloured for 0 to 50 m. Tick **Leave out water outside these depths** to leave the rest out of both: the plotter's own chart shows there instead.
 

@@ -636,7 +636,18 @@ void Usage() {
       "      --hillshade N     older form: shading amount 0 .. 100 at the --relief strength\n"
       "      --relief N        slope exaggeration for the shading (default 5, which is --shade 1)\n"
       "      --finest M        finest detail in m per pixel (default: one level finer than the survey, for smooth zooming)\n"
-      "      --hide-above-water  leave ground above chart datum (islands, drying reef) clear instead of sand\n"
+      "      --hide-above-water  leave ground above chart datum (drying reef and banks, islands) clear instead of\n"
+      "                        the charts' drying green\n"
+      "      --above-water-sand  that ground in sand colour instead of green (as before 1.4.6)\n"
+      "      --land-picture F  lay a satellite picture over the land that stays dry (GeoTIFF, JPG/PNG + world file or\n"
+      "                        picture MBTiles, e.g. BathyPicker's _satellite.tif): the built-in coastline's land shows\n"
+      "                        it; ground the tide covers keeps the depth colours. Cut to the survey\n"
+      "      --land-above M    the picture also shows on ground M m or more above chart datum (sand cays the coastline\n"
+      "                        misses; pick more than the tide range). Default off\n"
+      "      --land-shallow M  the picture also shows over water shallower than M m (clear reef tops). Default off\n"
+      "      --no-land-coastline  with --land-picture: not the coastline's land (then use --land-above)\n"
+      "      --land-gaps-clear  with --land-picture: cells without depths show only the picture's land, not its water\n"
+      "                        (by default they show the picture as it is, so there are no holes)\n"
       "      --contours S      also make the depth chart: S = a spacing in m (5), a list (2,5,10,20,50) or auto;\n"
       "                        uses the vector options above (--colours, --land, --safety-depth ...). Default off\n"
       "                        A spacing applies in the shallows and widens in deep water (5 m past 50 m, 10 m past\n"
@@ -761,6 +772,20 @@ int main(int argc, char** argv) {
         o.d.hillshade = x > 0 ? 1 : 0;
       }
       else if (a[i] == "--hide-above-water") o.d.showAboveWater = false;
+      else if (a[i] == "--above-water-sand") o.d.aboveWaterSand = true;
+      else if (a[i] == "--land-picture") o.d.landPicture = val();
+      else if (a[i] == "--no-land-coastline") o.d.landCoast = false;
+      else if (a[i] == "--land-gaps-clear") o.d.photoInGaps = false;
+      else if (a[i] == "--land-above") {
+        const double x = num();
+        if (x < 0 || x > 50) throw std::runtime_error("--land-above must be 0 to 50 m");
+        o.d.landAbove = x;
+      }
+      else if (a[i] == "--land-shallow") {
+        const double x = num();
+        if (x < 0 || x > 30) throw std::runtime_error("--land-shallow must be 0 to 30 m");
+        o.d.landShallow = x;
+      }
       else if (a[i] == "--contours") o.contours = Lower(val());
       else if (a[i] == "--contours-only") { o.imagery = false; if (o.contours == "off") o.contours = "auto"; }
       else if (a[i] == "--no-picture-contours") o.pictureContours = false;

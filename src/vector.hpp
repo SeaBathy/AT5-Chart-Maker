@@ -1,6 +1,7 @@
 // Vector MBTiles (Mapbox Vector Tiles) -> AT5 vector chart (depth areas, land, depth contours),
 // in the standard "Large" chart layout, with the default depth-chart style library.
 #pragma once
+#include <memory>
 #include <string>
 #include <vector>
 #include <utility>
@@ -56,5 +57,16 @@ int CheckAreas(const std::string& at5Path);   // counts area shapes a plotter fi
 int PreviewVector(const std::string& at5Path, const std::string& png, int maxPx, bool lines = true, const double* lonLatBox = nullptr);  // 1 ok, -1 not a vector chart
 int VerifyBody(const std::string& path);  // 1 ok, 0 broken, -1 not a vector file with the embedded style library
 int Convert(const std::string& input, const std::string& outDir, const Options& o, const std::string& date);
+
+// The built-in coastline (Geoscience Australia around Australia, GSHHG elsewhere) around a lon/lat box, to ask
+// whether a point is land. Points in Lowrance-Mercator metres. Null when no coastline file is next to the program
+// or none of its land is near the box.
+class CoastMask {
+ public:
+  virtual ~CoastMask() = default;
+  virtual bool OnLand(double x, double y) const = 0;
+  virtual std::string From() const = 0;
+};
+std::shared_ptr<CoastMask> BuiltinCoast(double lonMin, double latMin, double lonMax, double latMax);
 
 }  // namespace vec
