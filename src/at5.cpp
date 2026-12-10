@@ -49,8 +49,9 @@ uint16_t Crc16(const uint8_t* p, size_t n, uint16_t crc) {
 }
 
 namespace {
-// BSD random() TYPE_3, with the chained reseed the AT5 key block uses. The table is the initial state of
-// 4.4BSD random.c (BSD licence).
+// BSD random() TYPE_3, with the chained reseed the AT5 key block uses. The table is the initial state of 4.4BSD
+// random.c, Copyright (c) 1983, 1993 The Regents of the University of California (BSD 3-Clause; the full notice is in
+// package/Licences and credits/BSD random LICENSE.txt and in every download).
 struct BsdRandom {
   uint32_t r[31];
   int f = 3, b = 0;

@@ -60,6 +60,11 @@ PUTTING IT ON THE PLOTTER
   3. For satellite or bathymetry pictures, also turn on the photo layer. Simrad: Chart options ->
      Photo overlay -> Full ("Land only" hides it over water). Lowrance: Imagery / Shaded relief.
 
+  Next to the .at5 files is a credits file (for example "Reef 5m_credits.txt"): who made the depths,
+  the satellite picture and the coastline in your chart. The plotter doesn't need it, but keep it with
+  the files, and send it along if you share the chart: the data's licences ask for those credits, and a
+  satellite picture from EOX (as BathyPicker saves) is for non-commercial use only.
+
   "Also put the name in the file names" is ticked by default: every file carries the chart's name
   (Whitsundays_Large.at5 ...), so several charts can sit together at the top of the card. On the Simrad
   this was tested on, charts in their own folders weren't found; named files at the top were.
@@ -127,6 +132,7 @@ CREDITS
   World coastline: GSHHG 2.3.7 (Wessel & Smith, University of Hawaii / NOAA), LGPL 3.
   Australian coastline: GEODATA COAST 100K 2004, (c) Commonwealth of Australia (Geoscience
   Australia), CC BY 4.0.
+  random() table: 4.4BSD, (c) The Regents of the University of California, BSD 3-Clause.
   Details in "Licences and credits".
 
 Navico, Simrad, Lowrance, B&G, Insight, Navionics, Garmin and C-MAP are trademarks of their owners.

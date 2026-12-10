@@ -6,7 +6,7 @@
 Works anywhere in the world. Free and offline.</p>
 
 <p align="center">
-  <img alt="Version 1.4.9" src="https://img.shields.io/badge/version-1.4.9-0f766e">
+  <img alt="Version 1.5.0" src="https://img.shields.io/badge/version-1.5.0-0f766e">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white">
   <img alt="For Simrad, Lowrance and B&G MFDs" src="https://img.shields.io/badge/for-Simrad%20%C2%B7%20Lowrance%20%C2%B7%20B%26G%20MFDs-1f6feb">
   <img alt="GPL-3.0-only licence" src="https://img.shields.io/badge/licence-GPL--3.0--only-blue">
@@ -38,7 +38,7 @@ Works anywhere in the world. Free and offline.</p>
 
 ## Download
 
-1. Go to the **[Releases](../../releases)** page and download `AT5-Chart-Maker-1.4.9.zip`.
+1. Go to the **[Releases](../../releases)** page and download `AT5-Chart-Maker-1.5.0.zip`.
 2. Unzip it anywhere and open the folder.
 3. Double-click **`AT5 Chart Maker.exe`**.
 
@@ -153,6 +153,7 @@ your phone or PC.
 - **Chart source:** in the chart settings, choose **Lowrance / Insight** (not Navionics or C-MAP), or your chart's name.
 - **Pictures** (satellite or depth pictures) are the plotter's photo / imagery layer. On **Simrad** (NSS, NSO, GO …): **Chart options → Photo overlay → Full**. *Land only* hides the picture over water. **Photo transparency** lets the chart show through the picture. On Lowrance and older units the setting is called **Imagery** or **Shaded relief**.
 - **SD card:** FAT32, 32 GB or smaller. Newer units are reported to read bigger cards formatted NTFS; exFAT is reported not to work.
+- **Keep the credits file:** next to the `.at5` files is `<name>_credits.txt`, listing who made the depths, satellite picture and coastline in the chart (from BathyPicker's `_sources.txt`, the GeoTIFF's Copyright tag or the MBTiles' attribution). The plotter doesn't need it. Send it along if you share a chart: the data's licences ask for the credits, and EOX's satellite picture is for non-commercial use only.
 - **Copy the files, not a folder:** **Also put the name in the file names** is ticked by default, so every file carries the chart's name (`Whitsundays_Large.at5` …) and several charts can sit together at the top of the card. On the Simrad this was tested on, charts in their own folders on the card weren't found; named files at the top of the card were.
 - **Nothing shows?** Check the chart source is Lowrance / Insight and the files are at the top of the card. Try a small chart first.
 
@@ -190,6 +191,7 @@ The code uses only what Windows already has: WIC for images, the built-in SQLite
 - **Example pictures** of reefs on the central Great Barrier Reef use IMAS bathymetry: Flukes, E. (2026), *Multi-resolution bathymetry composite surface for Australian waters*, IMAS, [doi:10.25959/Y9VF-V723](https://doi.org/10.25959/Y9VF-V723), CC BY 4.0.
 - **World coastline:** [GSHHG](https://www.soest.hawaii.edu/pwessel/gshhg/) 2.3.7, Wessel & Smith (University of Hawaii / NOAA), LGPL 3.
 - **Australian coastline:** [GEODATA COAST 100K 2004](https://pid.geoscience.gov.au/dataset/ga/61395), © Commonwealth of Australia (Geoscience Australia), CC BY 4.0.
+- **random() table:** 4.4BSD, © The Regents of the University of California, BSD 3-Clause.
 
 Navico, Simrad, Lowrance, B&G, Insight, Navionics, Garmin and C-MAP are trademarks of their owners. AT5 Chart Maker is not affiliated with or endorsed by any of them; the names are used only to say which devices and formats it works with.
 

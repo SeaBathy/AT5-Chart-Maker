@@ -507,6 +507,20 @@ sqlite3* OpenTilesDb(const std::string& path) {
   return db;
 }
 
+std::string TilesMetadata(const std::string& path, const char* name) {
+  sqlite3* db = OpenTilesDb(path);
+  sqlite3_stmt* st = nullptr;
+  std::string out;
+  if (sqlite3_prepare_v2(db, "SELECT value FROM metadata WHERE name=?1", -1, &st, nullptr) == SQLITE_OK) {
+    sqlite3_bind_text(st, 1, name, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW)
+      if (const unsigned char* v = sqlite3_column_text(st, 0)) out = (const char*)v;
+  }
+  sqlite3_finalize(st);
+  sqlite3_close(db);
+  return out;
+}
+
 int Step(sqlite3_stmt* st, bool retry) {
   for (int tries = 0;; ++tries) {
     const int rc = sqlite3_step(st);

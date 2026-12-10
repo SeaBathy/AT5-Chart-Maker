@@ -2,6 +2,7 @@
 // pick or drop a map file, adjust a few settings, press Convert. Three steps on white cards, a "?" beside every
 // setting (hover for a hint, click for the full explanation), and a paged How-to guide.
 #define NOMINMAX
+#include "version.hpp"
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -19,7 +20,7 @@
 #pragma comment(lib, "user32.lib")
 
 static const wchar_t* kAppName = L"AT5 Chart Maker";
-static const wchar_t* kVersion = L"1.4.9";
+static const wchar_t* kVersion = L"" AT5_VERSION;
 
 enum {
   ID_IN = 100, ID_IN_BROWSE, ID_OUT, ID_OUT_BROWSE, ID_DESC, ID_PROJECT, ID_SCHEME, ID_DEEP, ID_LAND, ID_LAND_BROWSE,

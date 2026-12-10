@@ -4,6 +4,7 @@
 #include "dxt1.hpp"
 #include "sources.hpp"
 #include "vector.hpp"
+#include "version.hpp"
 
 #define NOMINMAX
 #include <windows.h>
@@ -435,6 +436,130 @@ int ConvertDepth(ConvertOpts o) {
   if (!o.project.empty()) { v.name = o.project + "_" + v.name; v.overviewName = o.project + "_" + v.overviewName; }
   v.zoom = -1; v.threads = o.threads; v.splitMb = o.splitMb; v.desc = o.desc;
   return vec::Convert(tmp, o.outDir, v, TodayLong());
+}
+
+// ---------------------------------------------------------------- credits beside the chart
+// Open data and EOX's satellite picture may be shared only with their credit, and an .at5 file has nowhere to show
+// one. So every chart gets <input name>_credits.txt next to its .at5 files: the credits that came with the input
+// (BathyPicker's and SeaBathy's <name>_sources.txt, a GeoTIFF's Copyright tag, an MBTiles' attribution) and the
+// built-in coastline's.
+
+std::string ReadText(const fs::path& p) {
+  std::string t;
+  FILE* f = nullptr;
+  if (fopen_s(&f, p.string().c_str(), "rb") || !f) return t;
+  char buf[4096];
+  for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0 && t.size() < 400000;) t.append(buf, n);
+  fclose(f);
+  if (t.rfind("\xEF\xBB\xBF", 0) == 0) t.erase(0, 3);
+  t.erase(std::remove(t.begin(), t.end(), '\r'), t.end());
+  while (!t.empty() && (t.back() == '\n' || t.back() == ' ')) t.pop_back();
+  return t;
+}
+
+// The Copyright tag (33432) of a TIFF's first picture; "" if there is none or the file can't be read.
+std::string TiffCopyright(const std::string& path) {
+  FILE* f = nullptr;
+  if (fopen_s(&f, path.c_str(), "rb") || !f) return "";
+  std::string out;
+  uint8_t h[16] = {};
+  if (fread(h, 1, 16, f) == 16 && ((h[0] == 'I' && h[1] == 'I') || (h[0] == 'M' && h[1] == 'M'))) {
+    const bool le = h[0] == 'I';
+    auto num = [&](const uint8_t* p, int n) { uint64_t v = 0; for (int i = 0; i < n; ++i) v |= uint64_t(p[le ? i : n - 1 - i]) << (8 * i); return v; };
+    const bool big = num(h + 2, 2) == 43;
+    const int cw = big ? 8 : 4, entry = big ? 20 : 12;
+    const uint64_t ifd = big ? num(h + 8, 8) : num(h + 4, 4);
+    uint8_t c[8] = {};
+    if ((big || num(h + 2, 2) == 42) && !_fseeki64(f, int64_t(ifd), SEEK_SET) && fread(c, 1, big ? 8 : 2, f) == size_t(big ? 8 : 2)) {
+      const uint64_t n = std::min<uint64_t>(num(c, big ? 8 : 2), 4096);
+      std::vector<uint8_t> e(size_t(n) * entry);
+      if (n && fread(e.data(), 1, e.size(), f) == e.size())
+        for (uint64_t i = 0; i < n; ++i) {
+          const uint8_t* p = &e[size_t(i) * entry];
+          if (num(p, 2) != 33432 || num(p + 2, 2) != 2) continue;
+          const uint64_t len = std::min<uint64_t>(num(p + 4, cw), 20000);
+          out.assign(size_t(len), '\0');
+          if (len <= uint64_t(cw)) memcpy(&out[0], p + 4 + cw, size_t(len));
+          else if (_fseeki64(f, int64_t(num(p + 4 + cw, cw)), SEEK_SET) || fread(&out[0], 1, size_t(len), f) != len) out.clear();
+          break;
+        }
+    }
+  }
+  fclose(f);
+  for (auto& ch : out) if (ch == '\0' || ch == '\r' || ch == '\n') ch = ' ';   // several notices are joined by NULs
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+// An MBTiles' attribution, without its HTML tags.
+std::string MbtilesAttribution(const std::string& path) {
+  std::string raw, out;
+  try { raw = src::TilesMetadata(path, "attribution"); } catch (...) { return ""; }
+  bool tag = false;
+  for (char c : raw) { if (c == '<') tag = true; else if (c == '>' && tag) tag = false; else if (!tag) out += c == '\n' || c == '\r' ? ' ' : c; }
+  for (auto& r : std::vector<std::pair<std::string, std::string>>{{"&copy;", "\xC2\xA9"}, {"&nbsp;", " "}, {"&amp;", "&"}})
+    for (size_t at; (at = out.find(r.first)) != std::string::npos;) out.replace(at, r.first.size(), r.second);
+  return out;
+}
+
+// What came with one input file. [seen] holds the credit files already copied, so none is copied twice.
+std::string CreditsOf(const std::string& path, std::vector<std::string>& seen) {
+  const fs::path p(path);
+  std::vector<std::string> stems = {p.stem().string()};
+  for (const char* end : {"_satellite", "_land"})   // BathyPicker's pictures share the depth file's credits
+    if (Lower(stems[0]).size() > strlen(end) && Lower(stems[0]).compare(stems[0].size() - strlen(end), std::string::npos, end) == 0)
+      stems.push_back(stems[0].substr(0, stems[0].size() - strlen(end)));
+  std::string out;
+  bool had = false;
+  for (auto& s : stems) {
+    const fs::path c = p.parent_path() / (s + "_sources.txt");
+    if (std::find(seen.begin(), seen.end(), Lower(c.string())) != seen.end()) { had = true; continue; }
+    const std::string t = ReadText(c);
+    if (t.empty()) continue;
+    seen.push_back(Lower(c.string()));
+    out += "\n[" + c.filename().string() + "]\n" + t + "\n";
+  }
+  const std::string ext = Lower(p.extension().string());
+  const std::string own = ext == ".tif" || ext == ".tiff" ? TiffCopyright(path) : ext == ".mbtiles" ? MbtilesAttribution(path) : "";
+  if (!own.empty()) out += "\n" + own + "\n";
+  if (out.empty())
+    out = had ? "\nIts credits are in the list above.\n"
+              : "\nNo credits came with this file. If its maker's licence asks for a credit, add it here.\n";
+  return out;
+}
+
+void WriteCredits(const ConvertOpts& o) {
+  std::error_code none;
+  if (o.v.list || !fs::is_directory(o.outDir, none)) return;   // --list only looks at the file
+  std::vector<std::string> seen;
+  const std::string name = fs::path(o.input).filename().string();
+  std::string t = "Credits for the chart made from " + name + "\nMade with AT5 Chart Maker " AT5_VERSION " on " + TodayLong() +
+                  ". Not for navigation.\n\nKeep this file with the .at5 files when you copy or share them. Their sources ask for their\n"
+                  "credit, and some allow only non-commercial use.\n\n== " + name + "\n" + CreditsOf(o.input, seen);
+  bool coast = !o.v.landFile.empty() && (vec::IsVectorMbtiles(o.input) || o.contours != "off");
+  std::string land = o.v.landFile;
+  if (!o.d.landPicture.empty()) {
+    t += "\n== Satellite picture on the land: " + fs::path(o.d.landPicture).filename().string() + "\n" + CreditsOf(o.d.landPicture, seen);
+    if (o.d.landCoast && land != "australia") { coast = true; land = "auto"; }
+  }
+  if (coast && (land == "auto" || land == "world" || land == "australia")) {
+    t += "\n== Built-in coastline, where the chart uses it\n\n";
+    if (land != "australia")
+      t += "GSHHG 2.3.7, Paul Wessel (University of Hawaii) and Walter H. F. Smith (NOAA), GNU LGPL 3 or later,\n"
+           "https://www.soest.hawaii.edu/pwessel/gshhg/\n";
+    t += "Around Australia: GEODATA COAST 100K 2004, (c) Commonwealth of Australia (Geoscience Australia) 2004,\n"
+         "CC BY 4.0, https://pid.geoscience.gov.au/dataset/ga/61395 (repacked by AT5 Chart Maker)\n";
+  } else if (coast) {
+    t += "\n== Your coastline: " + fs::path(land).filename().string() + "\n" + CreditsOf(land, seen);
+  }
+  const fs::path out = fs::path(o.outDir) / (fs::path(o.input).stem().string() + "_credits.txt");
+  std::string crlf = "\xEF\xBB\xBF";   // so Notepad and old editors read the names' accents
+  for (char c : t) { if (c == '\n') crlf += '\r'; crlf += c; }
+  FILE* f = nullptr;
+  if (fopen_s(&f, out.string().c_str(), "wb") || !f) { printf("WARNING: couldn't write the credits file %s\n", out.string().c_str()); return; }
+  fwrite(crlf.data(), 1, crlf.size(), f);
+  fclose(f);
+  printf("Credits: %s (keep it with the chart)\n", out.filename().string().c_str());
 }
 
 int CmdVerify(const std::vector<std::string>& paths, bool verbose) {
@@ -876,6 +1001,7 @@ int main(int argc, char** argv) {
       o.v.desc = o.desc;
       const auto runStart = fs::file_time_type::clock::now() - std::chrono::seconds(2);
       const int rc = vec::Convert(o.input, o.outDir, o.v, TodayLong());
+      if (rc == 0) WriteCredits(o);
       // parts of this chart from an earlier run (e.g. Large_3.at5 after a run that needed fewer parts)
       std::vector<std::string> stale;
       for (const std::string& base : {o.v.name, o.v.overviewName}) {
@@ -903,9 +1029,15 @@ int main(int argc, char** argv) {
     }
     {
       const std::string ext = Lower(fs::path(o.input).extension().string());
-      if (!o.asImage && (ext == ".tif" || ext == ".tiff") && depth::IsDepthTiff(o.input)) return ConvertDepth(o);
+      if (!o.asImage && (ext == ".tif" || ext == ".tiff") && depth::IsDepthTiff(o.input)) {
+        const int rc = ConvertDepth(o);
+        if (rc == 0) WriteCredits(o);
+        return rc;
+      }
     }
-    return Convert(o);
+    const int rc = Convert(o);
+    if (rc == 0) WriteCredits(o);
+    return rc;
   } catch (const std::exception& e) {
     fprintf(stderr, "\nerror: %s\n", e.what());
     std::error_code ec;   // a failed run leaves no empty output folder it made itself

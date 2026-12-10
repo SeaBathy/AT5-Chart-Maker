@@ -122,7 +122,7 @@ If something goes wrong, the status line turns red, and the messages underneath 
 
 ## Putting the chart on the plotter
 
-1. Copy the `.at5` files from the output folder (for example `Whitsundays 5m_AT5`) to the top of the SD card. **Don't rename the files.**
+1. Copy the `.at5` files from the output folder (for example `Whitsundays 5m_AT5`) to the top of the SD card. **Don't rename the files.** The `_credits.txt` beside them names who made the data in your chart: the plotter doesn't need it, but keep it with the files and send it along if you share the chart.
 2. Put the card in the plotter. In the chart settings, choose **Lowrance / Insight** as the chart source (not Navionics or C-MAP).
 3. For satellite or bathymetry pictures, also turn on the photo layer. On **Simrad** (NSS, NSO, GO …): **Chart options → Photo overlay → Full**. *Land only* hides the picture over water. **Photo transparency** lets the chart show through the picture. On Lowrance and older units it's **Imagery** or **Shaded relief**.
 

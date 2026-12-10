@@ -38,6 +38,7 @@ bool SavePng(const std::wstring& path, const uint8_t* rgba, int w, int h);
 // journal mode then reports 'busy' now and then, which must be waited out, never taken as a missing tile.
 sqlite3* OpenTilesDb(const std::string& path);                // read-only, with a busy timeout; throws
 int Step(sqlite3_stmt* st, bool retry = true);                 // SQLITE_ROW or SQLITE_DONE; throws on errors
+std::string TilesMetadata(const std::string& path, const char* name);   // one value of its metadata table, or ""
 
 long long BadTiles();   // MBTiles image tiles that could not be decoded so far
 

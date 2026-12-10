@@ -5,7 +5,8 @@
 #   sh tools/make_package.sh
 set -e
 SRC=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=1.4.9
+VERSION=$(sed -n 's/^#define AT5_VERSION "\(.*\)"$/\1/p' "$SRC/src/version.hpp")
+[ -n "$VERSION" ] || { echo "no version in src/version.hpp"; exit 1; }
 DIST="$SRC/dist"
 OUT="$DIST/AT5 Chart Maker"
 for f in bin/sat2at5.exe bin/sat2at5_gui.exe coastlines/world_coast.land coastlines/australia_coast.land; do
